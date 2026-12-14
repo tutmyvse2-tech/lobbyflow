@@ -1,0 +1,6 @@
+{
+  "name": "LobbyFlow — Студия промптов FlowMusic",
+  "description": "Адаптация и генерация промптов FlowMusic для создания сотен композиций чилаут и лаунж для радиостанций лобби, ресепшн и ресторанов отелей.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
