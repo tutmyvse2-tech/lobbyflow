@@ -2,16 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildDaypartCurvePoints,
+  buildNegativeTagsWithoutNo,
   buildSingleTrackExample,
+  buildStandardFilename,
   buildSystemPrompt,
   calculateCatalogStats,
   exportCatalogToCSV,
   exportCatalogToJSON,
+  exportCatalogToM3U8,
   exportCatalogToMarkdown,
   formatDuration,
   generateBatchCatalog,
+  matchAudioFilesToTracks,
 } from './promptEngine';
-import type { PromptConfig } from '../types/music';
+import type { PromptConfig, TrackProductionRecord } from '../types/music';
 
 const baseConfig: PromptConfig = {
   variantId: 'master',
@@ -111,7 +115,7 @@ test('generateBatchCatalog respects zone and daypart filters', () => {
   assert.ok(tracks.every((t) => t.bpm >= 90 && t.bpm <= 104));
 });
 
-test('exporters produce valid CSV, JSON, and Markdown outputs', () => {
+test('exporters produce valid CSV, JSON, Markdown, and M3U8 outputs with statuses', () => {
   const tracks = generateBatchCatalog({
     count: 5,
     zoneFilter: 'all',
@@ -120,16 +124,77 @@ test('exporters produce valid CSV, JSON, and Markdown outputs', () => {
     seed: 55,
   });
 
-  const csv = exportCatalogToCSV(tracks);
+  const prodMap: Record<string, TrackProductionRecord> = {
+    [tracks[0].code]: {
+      status: 'on_air',
+      note: 'Проверено в лобби',
+      qcChecks: { entry: true },
+      attachedFileName: 'flow_track_1.mp3',
+      updatedAt: '2026-12-14',
+    },
+  };
+
+  const csv = exportCatalogToCSV(tracks, prodMap);
   assert.equal(csv.split('\n').length, 6);
   assert.match(csv, /FlowMusicPrompt/);
+  assert.match(csv, /В эфире/);
+  assert.match(csv, /\.mp3/);
 
-  const jsonParsed = JSON.parse(exportCatalogToJSON(tracks)) as Array<{ code: string }>;
+  const jsonParsed = JSON.parse(exportCatalogToJSON(tracks, prodMap)) as Array<{
+    code: string;
+    status: string;
+    standard_filename: string;
+  }>;
   assert.equal(jsonParsed.length, 5);
   assert.equal(jsonParsed[0].code, 'LF-0001');
+  assert.equal(jsonParsed[0].status, 'on_air');
+  assert.match(jsonParsed[0].standard_filename, /\.mp3$/);
 
-  const md = exportCatalogToMarkdown(tracks);
+  const md = exportCatalogToMarkdown(tracks, prodMap);
   assert.match(md, /# Каталог промптов FlowMusic \(5 композиций\)/);
+  assert.match(md, /\[В эфире\]/);
+
+  const m3u8 = exportCatalogToM3U8(tracks, prodMap);
+  assert.match(m3u8, /^#EXTM3U/);
+  assert.match(m3u8, /LF-0001/);
+  assert.doesNotMatch(m3u8, /LF-0002/);
+});
+
+test('buildStandardFilename, buildNegativeTagsWithoutNo, and matchAudioFilesToTracks work accurately', () => {
+  const tracks = generateBatchCatalog({
+    count: 4,
+    zoneFilter: 'all',
+    daypartFilter: 'all',
+    vocalPercent: 0,
+    seed: 10,
+  });
+
+  const stdName = buildStandardFilename(tracks[0], 'flowmusic-render-final.MP3');
+  assert.match(stdName, /^MORNING_RECEPTION_\d+_LF-0001_.*\.mp3$/);
+
+  const cleanNeg = buildNegativeTagsWithoutNo('no loud drops, no harsh hi-hats, no sharp snares');
+  assert.equal(cleanNeg, 'loud drops, harsh hi-hats, sharp snares');
+
+  const prodMap: Record<string, TrackProductionRecord> = {
+    [tracks[0].code]: {
+      status: 'approved',
+      note: '',
+      qcChecks: {},
+      attachedFileName: 'already.wav',
+      updatedAt: '2026-12-14',
+    },
+  };
+
+  const matches = matchAudioFilesToTracks(
+    ['take_LF-0004_draft.mp3', 'untagged_chill.wav'],
+    tracks,
+    prodMap
+  );
+  assert.equal(matches.length, 2);
+  assert.equal(matches[0].trackCode, 'LF-0004');
+  assert.equal(matches[0].matchedBy, 'code');
+  assert.equal(matches[1].trackCode, 'LF-0002');
+  assert.equal(matches[1].matchedBy, 'queue');
 });
 
 test('formatDuration and buildDaypartCurvePoints work accurately', () => {

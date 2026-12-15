@@ -8,21 +8,31 @@ import { PlaybookView } from './components/PlaybookView';
 import { LibraryView } from './components/LibraryView';
 import { generateBatchCatalog } from './utils/promptEngine';
 import {
+  deleteAudioBlobFromDb,
+  loadAllAudioBlobsFromDb,
+  saveAudioBlobToDb,
+} from './utils/audioStore';
+import {
+  loadProductionMap,
   loadQcState,
   loadSavedPrompts,
   loadSavedTracks,
+  saveProductionMapToStorage,
   savePromptsToStorage,
   saveQcStateToStorage,
   saveTracksToStorage,
 } from './utils/storage';
 import type {
   ActiveSection,
+  AttachedAudioEntry,
   CatalogOptions,
   DaypartId,
   HotelZone,
   PromptConfig,
   SavedPromptItem,
   TrackBlueprint,
+  TrackProductionRecord,
+  TrackStatus,
 } from './types/music';
 
 const SECTION_TITLES: Record<ActiveSection, string> = {
@@ -52,6 +62,15 @@ const INITIAL_CATALOG_OPTIONS: CatalogOptions = {
   seed: 2026,
 };
 
+function createEmptyRecord(): TrackProductionRecord {
+  return {
+    status: 'pending',
+    note: '',
+    qcChecks: {},
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 export default function App() {
   const [activeSection, setActiveSection] = useState<ActiveSection>('architect');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -71,6 +90,22 @@ export default function App() {
   const [qcState, setQcState] = useState<Record<string, boolean>>(() =>
     loadQcState()
   );
+  const [productionMap, setProductionMap] = useState<Record<string, TrackProductionRecord>>(() =>
+    loadProductionMap()
+  );
+  const [audioMap, setAudioMap] = useState<Record<string, AttachedAudioEntry>>({});
+
+  useEffect(() => {
+    let active = true;
+    loadAllAudioBlobsFromDb().then((loaded) => {
+      if (active && Object.keys(loaded).length > 0) {
+        setAudioMap(loaded);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     savePromptsToStorage(savedPrompts);
@@ -83,6 +118,10 @@ export default function App() {
   useEffect(() => {
     saveQcStateToStorage(qcState);
   }, [qcState]);
+
+  useEffect(() => {
+    saveProductionMapToStorage(productionMap);
+  }, [productionMap]);
 
   const savedTrackIds = useMemo(
     () => new Set(savedTracks.map((t) => t.id)),
@@ -133,6 +172,136 @@ export default function App() {
 
   const handleResetQc = () => {
     setQcState({});
+  };
+
+  const handleUpdateTrackStatus = (code: string, status: TrackStatus) => {
+    setProductionMap((prev) => {
+      const existing = prev[code] ?? createEmptyRecord();
+      return {
+        ...prev,
+        [code]: {
+          ...existing,
+          status,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+    });
+  };
+
+  const handleUpdateTrackNote = (code: string, note: string) => {
+    setProductionMap((prev) => {
+      const existing = prev[code] ?? createEmptyRecord();
+      return {
+        ...prev,
+        [code]: {
+          ...existing,
+          note,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+    });
+  };
+
+  const handleToggleTrackQc = (code: string, qcId: string) => {
+    setProductionMap((prev) => {
+      const existing = prev[code] ?? createEmptyRecord();
+      return {
+        ...prev,
+        [code]: {
+          ...existing,
+          qcChecks: {
+            ...existing.qcChecks,
+            [qcId]: !existing.qcChecks[qcId],
+          },
+          updatedAt: new Date().toISOString(),
+        },
+      };
+    });
+  };
+
+  const handleAttachAudio = (track: TrackBlueprint, file: File) => {
+    const objectUrl = URL.createObjectURL(file);
+    const entry: AttachedAudioEntry = {
+      code: track.code,
+      fileName: file.name,
+      mimeType: file.type || 'audio/mpeg',
+      size: file.size,
+      objectUrl,
+      blob: file,
+    };
+
+    setAudioMap((prev) => {
+      const old = prev[track.code];
+      if (old?.objectUrl) {
+        URL.revokeObjectURL(old.objectUrl);
+      }
+      return { ...prev, [track.code]: entry };
+    });
+
+    void saveAudioBlobToDb(entry);
+
+    setProductionMap((prev) => {
+      const existing = prev[track.code] ?? createEmptyRecord();
+      return {
+        ...prev,
+        [track.code]: {
+          ...existing,
+          status: existing.status === 'pending' ? 'generated' : existing.status,
+          attachedFileName: file.name,
+          attachedFileSize: file.size,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+    });
+  };
+
+  const handleAttachBatchFiles = (items: Array<{ track: TrackBlueprint; file: File }>) => {
+    for (const { track, file } of items) {
+      handleAttachAudio(track, file);
+    }
+  };
+
+  const handleRemoveAudio = (code: string) => {
+    setAudioMap((prev) => {
+      const old = prev[code];
+      if (old?.objectUrl) {
+        URL.revokeObjectURL(old.objectUrl);
+      }
+      const next = { ...prev };
+      delete next[code];
+      return next;
+    });
+
+    void deleteAudioBlobFromDb(code);
+
+    setProductionMap((prev) => {
+      const existing = prev[code];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [code]: {
+          ...existing,
+          attachedFileName: undefined,
+          attachedFileSize: undefined,
+          attachedDurationSec: undefined,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+    });
+  };
+
+  const handleUpdateAudioDuration = (code: string, durationSec: number) => {
+    setProductionMap((prev) => {
+      const existing = prev[code] ?? createEmptyRecord();
+      if (existing.attachedDurationSec === durationSec) return prev;
+      return {
+        ...prev,
+        [code]: {
+          ...existing,
+          attachedDurationSec: durationSec,
+        },
+      };
+    });
   };
 
   const handleOpenBatchWithCount = (count: number) => {
@@ -234,6 +403,15 @@ export default function App() {
               onRegenerate={handleRegenerateCatalog}
               savedTrackIds={savedTrackIds}
               onToggleSaveTrack={handleToggleSaveTrack}
+              productionMap={productionMap}
+              audioMap={audioMap}
+              onUpdateStatus={handleUpdateTrackStatus}
+              onUpdateNote={handleUpdateTrackNote}
+              onToggleTrackQc={handleToggleTrackQc}
+              onAttachAudio={handleAttachAudio}
+              onAttachBatchFiles={handleAttachBatchFiles}
+              onRemoveAudio={handleRemoveAudio}
+              onUpdateAudioDuration={handleUpdateAudioDuration}
             />
           )}
 
@@ -257,6 +435,7 @@ export default function App() {
             <LibraryView
               savedPrompts={savedPrompts}
               savedTracks={savedTracks}
+              productionMap={productionMap}
               onLoadPromptIntoArchitect={handleLoadPromptIntoArchitect}
               onDeletePrompt={handleDeletePrompt}
               onRemoveTrack={handleRemoveTrack}

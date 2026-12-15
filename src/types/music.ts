@@ -32,6 +32,33 @@ export type ActiveSection =
   | 'playbook'
   | 'library';
 
+export type TrackStatus =
+  | 'pending'
+  | 'generated'
+  | 'approved'
+  | 'rejected'
+  | 'on_air';
+
+export interface TrackProductionRecord {
+  status: TrackStatus;
+  note: string;
+  qcChecks: Record<string, boolean>;
+  attachedFileName?: string;
+  attachedFileSize?: number;
+  attachedDurationSec?: number;
+  updatedAt: string;
+}
+
+export interface AttachedAudioEntry {
+  code: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  durationSec?: number;
+  objectUrl: string;
+  blob: Blob;
+}
+
 export interface PromptConfig {
   variantId: PromptVariantId;
   language: PromptLanguage;

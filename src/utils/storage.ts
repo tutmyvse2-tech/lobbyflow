@@ -1,8 +1,13 @@
-import type { SavedPromptItem, TrackBlueprint } from '../types/music';
+import type {
+  SavedPromptItem,
+  TrackBlueprint,
+  TrackProductionRecord,
+} from '../types/music';
 
 const KEY_SAVED_PROMPTS = 'lobbyflow_saved_prompts_v1';
 const KEY_SAVED_TRACKS = 'lobbyflow_saved_tracks_v1';
 const KEY_QC_STATE = 'lobbyflow_qc_state_v1';
+const KEY_PRODUCTION_MAP = 'lobbyflow_production_map_v1';
 
 export function loadSavedPrompts(): SavedPromptItem[] {
   try {
@@ -56,6 +61,27 @@ export function loadQcState(): Record<string, boolean> {
 export function saveQcStateToStorage(state: Record<string, boolean>): void {
   try {
     window.localStorage.setItem(KEY_QC_STATE, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadProductionMap(): Record<string, TrackProductionRecord> {
+  try {
+    const raw = window.localStorage.getItem(KEY_PRODUCTION_MAP);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveProductionMapToStorage(
+  map: Record<string, TrackProductionRecord>
+): void {
+  try {
+    window.localStorage.setItem(KEY_PRODUCTION_MAP, JSON.stringify(map));
   } catch {
     // Ignore storage quota errors
   }

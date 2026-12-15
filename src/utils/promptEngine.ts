@@ -6,7 +6,24 @@ import type {
   HotelZone,
   PromptConfig,
   TrackBlueprint,
+  TrackProductionRecord,
+  TrackStatus,
 } from '../types/music';
+
+export const TRACK_STATUS_LABELS: Record<TrackStatus, string> = {
+  pending: 'Ожидает',
+  generated: 'Сгенерирован',
+  approved: 'Принят (QC)',
+  rejected: 'Брак',
+  on_air: 'В эфире',
+};
+
+export const TRACK_QC_ITEMS: Array<{ id: string; label: string }> = [
+  { id: 'entry', label: 'Мягкий старт без тишины и щелчка' },
+  { id: 'speech', label: 'Чистая середина (300–3000 Гц), не мешает речи' },
+  { id: 'artifacts', label: 'Нет искажений, сбоев ритма и фальшивых нот' },
+  { id: 'tail', label: 'Плавный финал под кроссфейд 6–8 сек' },
+];
 
 const SUBGENRES_BY_ZONE: Record<HotelZone, string[]> = {
   reception: ['Soft Ambient Lounge', 'Warm Acoustic Chill', 'Quiet Minimal Downtempo', 'Nordic Quiet Lounge'],
@@ -529,9 +546,126 @@ export function calculateCatalogStats(tracks: TrackBlueprint[]): CatalogStats {
 }
 
 export function formatDuration(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
+  const safe = Math.max(0, Math.round(seconds));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Б`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} КБ`;
+  return `${(kb / 1024).toFixed(1)} МБ`;
+}
+
+export function buildStandardFilename(
+  track: TrackBlueprint,
+  originalFileName?: string
+): string {
+  let ext = 'wav';
+  if (originalFileName) {
+    const match = originalFileName.toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+    if (match && ['wav', 'mp3', 'flac', 'ogg', 'm4a', 'aac'].includes(match[1])) {
+      ext = match[1];
+    }
+  }
+  const safeTitle = track.title.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  return `${track.daypart.toUpperCase()}_${track.zone.toUpperCase()}_${track.bpm}_${track.code}_${safeTitle}.${ext}`;
+}
+
+export function buildNegativeTagsWithoutNo(negativeCues: string): string {
+  return negativeCues
+    .split(',')
+    .map((part) => part.trim().replace(/^no\s+/i, '').trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+export interface FileMatchResult {
+  fileIndex: number;
+  originalFileName: string;
+  trackCode: string;
+  trackTitle: string;
+  standardFilename: string;
+  matchedBy: 'code' | 'queue';
+}
+
+export function matchAudioFilesToTracks(
+  fileNames: string[],
+  tracks: TrackBlueprint[],
+  productionMap: Record<string, TrackProductionRecord>
+): FileMatchResult[] {
+  const usedCodes = new Set<string>();
+  const trackByCode = new Map<string, TrackBlueprint>();
+  for (const t of tracks) {
+    trackByCode.set(t.code.toUpperCase(), t);
+  }
+
+  const results: Array<FileMatchResult | null> = new Array(fileNames.length).fill(null);
+
+  // First pass: exact LF-XXXX code match in original file name
+  fileNames.forEach((name, idx) => {
+    const codeMatch = name.toUpperCase().match(/(?:^|[^A-Z0-9])(LF-\d{4})(?:[^A-Z0-9]|$)/);
+    if (codeMatch) {
+      const candidate = trackByCode.get(codeMatch[1]);
+      if (candidate && !usedCodes.has(candidate.code)) {
+        usedCodes.add(candidate.code);
+        results[idx] = {
+          fileIndex: idx,
+          originalFileName: name,
+          trackCode: candidate.code,
+          trackTitle: candidate.title,
+          standardFilename: buildStandardFilename(candidate, name),
+          matchedBy: 'code',
+        };
+      }
+    }
+  });
+
+  // Second pass: assign remaining files sequentially to pending tracks without audio
+  const queuePool = tracks.filter((t) => {
+    if (usedCodes.has(t.code)) return false;
+    const rec = productionMap[t.code];
+    const status = rec?.status ?? 'pending';
+    return !rec?.attachedFileName && status === 'pending';
+  });
+
+  const fallbackPool = tracks.filter((t) => {
+    if (usedCodes.has(t.code)) return false;
+    const rec = productionMap[t.code];
+    return !rec?.attachedFileName;
+  });
+
+  const mergedPool = [
+    ...queuePool,
+    ...fallbackPool.filter((t) => !queuePool.some((q) => q.code === t.code)),
+    ...tracks.filter(
+      (t) => !usedCodes.has(t.code) && !fallbackPool.some((f) => f.code === t.code)
+    ),
+  ];
+
+  let poolCursor = 0;
+  fileNames.forEach((name, idx) => {
+    if (results[idx]) return;
+    while (poolCursor < mergedPool.length && usedCodes.has(mergedPool[poolCursor].code)) {
+      poolCursor++;
+    }
+    const target = mergedPool[poolCursor];
+    if (!target) return;
+    usedCodes.add(target.code);
+    poolCursor++;
+    results[idx] = {
+      fileIndex: idx,
+      originalFileName: name,
+      trackCode: target.code,
+      trackTitle: target.title,
+      standardFilename: buildStandardFilename(target, name),
+      matchedBy: 'queue',
+    };
+  });
+
+  return results.filter((item): item is FileMatchResult => item !== null);
 }
 
 function escapeCsvCell(value: string | number): string {
@@ -542,10 +676,14 @@ function escapeCsvCell(value: string | number): string {
   return str;
 }
 
-export function exportCatalogToCSV(tracks: TrackBlueprint[]): string {
+export function exportCatalogToCSV(
+  tracks: TrackBlueprint[],
+  productionMap: Record<string, TrackProductionRecord> = {}
+): string {
   const headers = [
     'Code',
     'Title',
+    'Status',
     'Zone',
     'Daypart',
     'Subgenre',
@@ -555,61 +693,109 @@ export function exportCatalogToCSV(tracks: TrackBlueprint[]): string {
     'LeadInstrument',
     'VocalPolicy',
     'CrossfadeSec',
+    'StandardFilename',
+    'AttachedFile',
+    'ProductionNote',
     'FlowMusicPrompt',
     'NegativeCues',
     'ArrangementCues',
   ];
 
-  const rows = tracks.map((t) => [
-    t.code,
-    t.title,
-    t.zoneLabel,
-    t.daypartLabel,
-    t.subgenre,
-    t.bpm,
-    t.key,
-    formatDuration(t.durationSec),
-    t.leadInstrument,
-    t.vocalLabel,
-    t.crossfadeSec,
-    t.flowPrompt,
-    t.negativeCues,
-    t.arrangementCues,
-  ]);
+  const rows = tracks.map((t) => {
+    const rec = productionMap[t.code];
+    const status = rec?.status ?? 'pending';
+    return [
+      t.code,
+      t.title,
+      TRACK_STATUS_LABELS[status],
+      t.zoneLabel,
+      t.daypartLabel,
+      t.subgenre,
+      t.bpm,
+      t.key,
+      formatDuration(rec?.attachedDurationSec ?? t.durationSec),
+      t.leadInstrument,
+      t.vocalLabel,
+      t.crossfadeSec,
+      buildStandardFilename(t, rec?.attachedFileName),
+      rec?.attachedFileName ?? '',
+      rec?.note ?? '',
+      t.flowPrompt,
+      t.negativeCues,
+      t.arrangementCues,
+    ];
+  });
 
   return [headers.join(','), ...rows.map((r) => r.map(escapeCsvCell).join(','))].join('\n');
 }
 
-export function exportCatalogToJSON(tracks: TrackBlueprint[]): string {
+export function exportCatalogToJSON(
+  tracks: TrackBlueprint[],
+  productionMap: Record<string, TrackProductionRecord> = {}
+): string {
   return JSON.stringify(
-    tracks.map((t) => ({
-      code: t.code,
-      title: t.title,
-      zone: t.zone,
-      daypart: t.daypart,
-      subgenre: t.subgenre,
-      bpm: t.bpm,
-      key: t.key,
-      duration: formatDuration(t.durationSec),
-      lead_instrument: t.leadInstrument,
-      vocal: t.vocalLabel,
-      crossfade_sec: t.crossfadeSec,
-      flowmusic_prompt: t.flowPrompt,
-      negative_cues: t.negativeCues,
-      arrangement_cues: t.arrangementCues,
-    })),
+    tracks.map((t) => {
+      const rec = productionMap[t.code];
+      const status = rec?.status ?? 'pending';
+      return {
+        code: t.code,
+        title: t.title,
+        status,
+        status_label: TRACK_STATUS_LABELS[status],
+        zone: t.zone,
+        daypart: t.daypart,
+        subgenre: t.subgenre,
+        bpm: t.bpm,
+        key: t.key,
+        duration: formatDuration(rec?.attachedDurationSec ?? t.durationSec),
+        lead_instrument: t.leadInstrument,
+        vocal: t.vocalLabel,
+        crossfade_sec: t.crossfadeSec,
+        standard_filename: buildStandardFilename(t, rec?.attachedFileName),
+        attached_file: rec?.attachedFileName ?? null,
+        production_note: rec?.note ?? '',
+        flowmusic_prompt: t.flowPrompt,
+        negative_cues: t.negativeCues,
+        arrangement_cues: t.arrangementCues,
+      };
+    }),
     null,
     2
   );
 }
 
-export function exportCatalogToMarkdown(tracks: TrackBlueprint[]): string {
+export function exportCatalogToMarkdown(
+  tracks: TrackBlueprint[],
+  productionMap: Record<string, TrackProductionRecord> = {}
+): string {
   const header = `# Каталог промптов FlowMusic (${tracks.length} композиций)\n`;
-  const items = tracks.map(
-    (t) =>
-      `## ${t.code} · ${t.title}\n- **Зона / слот:** ${t.zoneLabel} · ${t.daypartLabel}\n- **Параметры:** ${t.subgenre} · ${t.bpm} BPM · ${t.key} · ${t.leadInstrument} · ${t.vocalLabel} · кроссфейд ${t.crossfadeSec} с\n- **Промпт FlowMusic:** \`${t.flowPrompt}\`\n- **Избегать:** ${t.negativeCues}\n- **Структура:** ${t.arrangementCues}\n`
-  );
+  const items = tracks.map((t) => {
+    const rec = productionMap[t.code];
+    const status = TRACK_STATUS_LABELS[rec?.status ?? 'pending'];
+    const stdFile = buildStandardFilename(t, rec?.attachedFileName);
+    const noteLine = rec?.note ? `\n- **Заметка:** ${rec.note}` : '';
+    return `## ${t.code} · ${t.title} [${status}]\n- **Зона / слот:** ${t.zoneLabel} · ${t.daypartLabel}\n- **Параметры:** ${t.subgenre} · ${t.bpm} BPM · ${t.key} · ${t.leadInstrument} · ${t.vocalLabel} · кроссфейд ${t.crossfadeSec} с\n- **Имя файла:** \`${stdFile}\`\n- **Промпт FlowMusic:** \`${t.flowPrompt}\`\n- **Избегать:** ${t.negativeCues}\n- **Структура:** ${t.arrangementCues}${noteLine}\n`;
+  });
   return [header, ...items].join('\n');
+}
+
+export function exportCatalogToM3U8(
+  tracks: TrackBlueprint[],
+  productionMap: Record<string, TrackProductionRecord> = {}
+): string {
+  const ready = tracks.filter((t) => {
+    const st = productionMap[t.code]?.status;
+    return st === 'approved' || st === 'on_air';
+  });
+  const list = ready.length > 0 ? ready : tracks;
+  const lines = ['#EXTM3U', '#PLAYLIST:LobbyFlow Hotel Radio'];
+  for (const t of list) {
+    const rec = productionMap[t.code];
+    const dur = Math.round(rec?.attachedDurationSec ?? t.durationSec);
+    lines.push(`#EXTINF:${dur},LobbyFlow - ${t.title} (${t.bpm} BPM)`);
+    lines.push(buildStandardFilename(t, rec?.attachedFileName));
+  }
+  return lines.join('\n');
 }
 
 export function buildDaypartCurvePoints(): Array<{

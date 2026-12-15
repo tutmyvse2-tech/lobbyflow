@@ -6,13 +6,23 @@ import {
   Download,
   Trash2,
 } from 'lucide-react';
-import { exportCatalogToCSV, formatDuration } from '../utils/promptEngine';
+import {
+  TRACK_STATUS_LABELS,
+  buildStandardFilename,
+  exportCatalogToCSV,
+  formatDuration,
+} from '../utils/promptEngine';
 import { copyToClipboard, downloadTextFile } from '../utils/clipboard';
-import type { SavedPromptItem, TrackBlueprint } from '../types/music';
+import type {
+  SavedPromptItem,
+  TrackBlueprint,
+  TrackProductionRecord,
+} from '../types/music';
 
 interface LibraryViewProps {
   savedPrompts: SavedPromptItem[];
   savedTracks: TrackBlueprint[];
+  productionMap: Record<string, TrackProductionRecord>;
   onLoadPromptIntoArchitect: (item: SavedPromptItem) => void;
   onDeletePrompt: (id: string) => void;
   onRemoveTrack: (id: string) => void;
@@ -23,6 +33,7 @@ interface LibraryViewProps {
 export function LibraryView({
   savedPrompts,
   savedTracks,
+  productionMap,
   onLoadPromptIntoArchitect,
   onDeletePrompt,
   onRemoveTrack,
@@ -42,7 +53,7 @@ export function LibraryView({
   const handleExportSavedTracks = () => {
     downloadTextFile(
       `lobbyflow-favorites-${savedTracks.length}.csv`,
-      exportCatalogToCSV(savedTracks),
+      exportCatalogToCSV(savedTracks, productionMap),
       'text/csv;charset=utf-8'
     );
   };
@@ -180,41 +191,50 @@ export function LibraryView({
               </p>
             ) : (
               <div className="divide-y divide-[#E2E2DC] rounded-lg border border-[#E2E2DC] bg-[#FFFFFF]">
-                {savedTracks.map((track) => (
-                  <div
-                    key={track.id}
-                    className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="font-mono text-[12px] tabular-nums text-[#6B6E73]">
-                        {track.code} · {track.zoneLabel} · {track.daypartLabel} · {track.bpm} BPM · {track.key} · {formatDuration(track.durationSec)}
-                      </p>
-                      <h3 className="mt-1 text-[15px] font-semibold text-[#18191B]">
-                        {track.title}
-                      </h3>
-                      <p className="mt-1.5 font-mono text-[12px] leading-relaxed text-[#4A4D52]">
-                        {track.flowPrompt}
-                      </p>
+                {savedTracks.map((track) => {
+                  const rec = productionMap[track.code];
+                  const statusLabel = TRACK_STATUS_LABELS[rec?.status ?? 'pending'];
+                  const stdFile = buildStandardFilename(track, rec?.attachedFileName);
+
+                  return (
+                    <div
+                      key={track.id}
+                      className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="font-mono text-[12px] tabular-nums text-[#6B6E73]">
+                          {track.code} · {statusLabel} · {track.zoneLabel} · {track.daypartLabel} · {track.bpm} BPM · {track.key} · {formatDuration(rec?.attachedDurationSec ?? track.durationSec)}
+                        </p>
+                        <h3 className="mt-1 text-[15px] font-semibold text-[#18191B]">
+                          {track.title}
+                        </h3>
+                        <p className="mt-1 font-mono text-[11.5px] text-[#1F4B43]">
+                          {stdFile}
+                        </p>
+                        <p className="mt-1.5 font-mono text-[12px] leading-relaxed text-[#4A4D52]">
+                          {track.flowPrompt}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(track.id, track.flowPrompt)}
+                          className="rounded-md border border-[#D7D7D0] px-2.5 py-1.5 text-[12px] font-medium text-[#18191B] hover:bg-[#F5F5F1] cursor-pointer whitespace-nowrap"
+                        >
+                          {copiedId === track.id ? 'Скопировано' : 'Копировать'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveTrack(track.id)}
+                          className="rounded-md p-1.5 text-[#6B6E73] hover:bg-[#F0F0EC] hover:text-[#B42318] cursor-pointer"
+                          aria-label={`Удалить ${track.title}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(track.id, track.flowPrompt)}
-                        className="rounded-md border border-[#D7D7D0] px-2.5 py-1.5 text-[12px] font-medium text-[#18191B] hover:bg-[#F5F5F1] cursor-pointer whitespace-nowrap"
-                      >
-                        {copiedId === track.id ? 'Скопировано' : 'Копировать'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveTrack(track.id)}
-                        className="rounded-md p-1.5 text-[#6B6E73] hover:bg-[#F0F0EC] hover:text-[#B42318] cursor-pointer"
-                        aria-label={`Удалить ${track.title}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
