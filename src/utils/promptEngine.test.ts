@@ -13,6 +13,7 @@ import {
   exportCatalogToMarkdown,
   formatDuration,
   generateBatchCatalog,
+  exportCatalogToSeedcastPlaylist,
   matchAudioFilesToTracks,
 } from './promptEngine';
 import type { PromptConfig, TrackProductionRecord } from '../types/music';
@@ -204,4 +205,33 @@ test('formatDuration and buildDaypartCurvePoints work accurately', () => {
   assert.equal(curve.length, 24);
   assert.equal(curve[0].label, '00:00');
   assert.equal(curve[23].label, '23:00');
+});
+
+test('exportCatalogToSeedcastPlaylist строит playlist.json для mixrender', () => {
+  const tracks = generateBatchCatalog({
+    count: 3,
+    zoneFilter: 'all',
+    daypartFilter: 'all',
+    vocalPercent: 0,
+    seed: 7,
+  });
+  tracks[0].audioKey = 'tracks/LF-0001.mp3';
+  tracks[0].audioUrl = 'https://pub-x.r2.dev/tracks/LF-0001.mp3';
+  tracks[1].audioKey = 'tracks/short.mp3';
+  tracks[1].durationSec = 20; // < 30с — mixrender отфильтрует, исключаем заранее
+  tracks[2].audioKey = ''; // без ключа — не в плейлист
+
+  const playlist = JSON.parse(exportCatalogToSeedcastPlaylist(tracks));
+  assert.equal(playlist.tracks.length, 1);
+
+  const e = playlist.tracks[0];
+  assert.equal(e.id, tracks[0].id);
+  assert.equal(e.key, 'tracks/LF-0001.mp3');
+  assert.equal(e.url, 'https://pub-x.r2.dev/tracks/LF-0001.mp3');
+  assert.equal(e.mood, tracks[0].subgenre); // mood-блоки микшера строятся по поджанру
+  assert.equal(e.bpm, tracks[0].bpm);
+  assert.equal(e.scale, tracks[0].key);
+  assert.ok(e.duration >= 30);
+  assert.ok(e.gen.caption.includes('BPM'));
+  assert.ok(typeof e.gen.ts === 'string' && e.gen.ts.includes('T'));
 });

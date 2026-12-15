@@ -33,7 +33,13 @@ export function loadSavedTracks(): TrackBlueprint[] {
     const raw = window.localStorage.getItem(KEY_SAVED_TRACKS);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    // миграция: старые записи получают пустые R2-поля для playlist.json
+    return parsed.map((t: TrackBlueprint) => ({
+      ...t,
+      audioKey: t.audioKey ?? '',
+      audioUrl: t.audioUrl ?? '',
+    }));
   } catch {
     return [];
   }

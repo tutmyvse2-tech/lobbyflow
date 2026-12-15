@@ -10,6 +10,7 @@ import {
   TRACK_STATUS_LABELS,
   buildStandardFilename,
   exportCatalogToCSV,
+  exportCatalogToSeedcastPlaylist,
   formatDuration,
 } from '../utils/promptEngine';
 import { copyToClipboard, downloadTextFile } from '../utils/clipboard';
@@ -26,6 +27,7 @@ interface LibraryViewProps {
   onLoadPromptIntoArchitect: (item: SavedPromptItem) => void;
   onDeletePrompt: (id: string) => void;
   onRemoveTrack: (id: string) => void;
+  onUpdateTrack: (id: string, patch: Partial<TrackBlueprint>) => void;
   onNavigateArchitect: () => void;
   onNavigateBatch: () => void;
 }
@@ -37,6 +39,7 @@ export function LibraryView({
   onLoadPromptIntoArchitect,
   onDeletePrompt,
   onRemoveTrack,
+  onUpdateTrack,
   onNavigateArchitect,
   onNavigateBatch,
 }: LibraryViewProps) {
@@ -58,6 +61,18 @@ export function LibraryView({
     );
   };
 
+  const handleExportPlaylist = () => {
+    downloadTextFile(
+      'playlist.json',
+      exportCatalogToSeedcastPlaylist(savedTracks),
+      'application/json;charset=utf-8'
+    );
+  };
+
+  const readyCount = savedTracks.filter(
+    (t) => (t.audioKey || '').trim() !== '' && t.durationSec >= 30
+  ).length;
+
   const isEmpty = savedPrompts.length === 0 && savedTracks.length === 0;
 
   return (
@@ -71,16 +86,29 @@ export function LibraryView({
             Сохранённые системные промпты и избранные карточки треков хранятся локально в браузере.
           </p>
         </div>
-        {savedTracks.length > 0 && (
-          <button
-            type="button"
-            onClick={handleExportSavedTracks}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#1F4B43] px-3.5 py-2 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#173A34] whitespace-nowrap cursor-pointer self-start sm:self-end"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Экспорт избранного CSV</span>
-          </button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {savedTracks.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportSavedTracks}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#1F4B43] px-3.5 py-2 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#173A34] whitespace-nowrap cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Экспорт избранного CSV</span>
+            </button>
+          )}
+          {readyCount > 0 && (
+            <button
+              type="button"
+              onClick={handleExportPlaylist}
+              title="Треки с заполненным R2 key и длительностью ≥ 30 с — совместимо с mixrender.py"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#1F4B43] bg-[#FFFFFF] px-3.5 py-2 text-[13px] font-medium text-[#1F4B43] hover:bg-[#E9F6F3] whitespace-nowrap cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>playlist.json · {readyCount}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {isEmpty ? (
@@ -214,6 +242,22 @@ export function LibraryView({
                         <p className="mt-1.5 font-mono text-[12px] leading-relaxed text-[#4A4D52]">
                           {track.flowPrompt}
                         </p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <input
+                            value={track.audioKey ?? ''}
+                            onChange={(e) => onUpdateTrack(track.id, { audioKey: e.target.value })}
+                            placeholder="путь в R2 (key), напр. tracks/LF-0001.mp3"
+                            className="min-w-[220px] flex-1 rounded-md border border-[#D7D7D0] bg-[#FFFFFF] px-2.5 py-1.5 font-mono text-[12px] text-[#18191B] placeholder:text-[#9B9DA1]"
+                            aria-label={`R2 key для ${track.title}`}
+                          />
+                          <input
+                            value={track.audioUrl ?? ''}
+                            onChange={(e) => onUpdateTrack(track.id, { audioUrl: e.target.value })}
+                            placeholder="публичный URL (необяз.)"
+                            className="min-w-[200px] flex-1 rounded-md border border-[#D7D7D0] bg-[#FFFFFF] px-2.5 py-1.5 font-mono text-[12px] text-[#18191B] placeholder:text-[#9B9DA1]"
+                            aria-label={`URL для ${track.title}`}
+                          />
+                        </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button

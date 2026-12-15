@@ -779,6 +779,33 @@ export function exportCatalogToMarkdown(
   return [header, ...items].join('\n');
 }
 
+/**
+ * Экспорт в формат playlist.json нашего микшера (mix/factory-совместимый).
+ * Включает треки с заполненным audioKey и duration ≥ 30 — ровно те, что
+ * проходят usable_tracks() в mixrender.py. Поле mood = поджанр (mood-блоки).
+ */
+export function exportCatalogToSeedcastPlaylist(tracks: TrackBlueprint[]): string {
+  const entries = tracks
+    .map((t) => ({ t, k: (t.audioKey || '').trim() }))
+    .filter(({ t, k }) => k !== '' && t.durationSec >= 30)
+    .map(({ t, k }) => ({
+      id: t.id,
+      title: t.title,
+      url: (t.audioUrl || '').trim(),
+      key: k,
+      mood: t.subgenre,
+      bpm: t.bpm,
+      scale: t.key,
+      duration: Math.round(t.durationSec),
+      gen: {
+        model: 'lobbyflow',
+        seed: null,
+        caption: t.flowPrompt,
+        ts: new Date().toISOString(),
+      },
+    }));
+  return JSON.stringify({ tracks: entries }, null, 2);
+}
 export function exportCatalogToM3U8(
   tracks: TrackBlueprint[],
   productionMap: Record<string, TrackProductionRecord> = {}

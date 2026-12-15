@@ -166,6 +166,12 @@ export default function App() {
     setSavedTracks((prev) => prev.filter((t) => t.id !== id));
   };
 
+  const handleUpdateTrack = (id: string, patch: Partial<TrackBlueprint>) => {
+    setSavedTracks((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, ...patch } : t))
+    );
+  };
+
   const handleToggleQc = (id: string) => {
     setQcState((prev) => ({ ...prev, [id]: !prev[id] }));
   };
@@ -439,6 +445,7 @@ export default function App() {
               onLoadPromptIntoArchitect={handleLoadPromptIntoArchitect}
               onDeletePrompt={handleDeletePrompt}
               onRemoveTrack={handleRemoveTrack}
+              onUpdateTrack={handleUpdateTrack}
               onNavigateArchitect={() => handleSelectSection('architect')}
               onNavigateBatch={() => handleSelectSection('batch')}
             />

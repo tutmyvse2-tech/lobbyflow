@@ -93,6 +93,10 @@ export interface TrackBlueprint {
   negativeCues: string;
   arrangementCues: string;
   crossfadeSec: number;
+  /** Путь объекта в R2 — обязателен для экспорта playlist.json (mixrender). */
+  audioKey?: string;
+  /** Публичный URL файла (опционально; для локального режима / без S3). */
+  audioUrl?: string;
 }
 
 export interface CatalogOptions {
